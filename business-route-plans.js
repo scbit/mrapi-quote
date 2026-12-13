@@ -1,9 +1,30 @@
+import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {validateFreightRate} from './business-pricing.js';
 export const routeCatalog=JSON.parse(readFileSync(new URL('./data/ffw-route-plans.json',import.meta.url)));
 const fail=message=>{throw Object.assign(new Error(message),{status:422});};
 // Route plans are editable, unpriced service templates. They are never read by
 // selectFreightRate: completing one cannot silently enable customer quotations.
+function routeKey(route){
+ const parts=['origin','entryPort','destination','mode','equipment'].map(key=>
+  route[key].normalize('NFD').replace(/\p{M}/gu,'').trim().replace(/\s+/g,' ').toLowerCase());
+ return JSON.stringify(parts);
+}
+export function newRoutePlan(input){
+ const fields={};
+ for(const [key,label] of Object.entries({origin:'origen',entryPort:'puerto de entrada',destination:'destino',province:'provincia'})){
+  const value=input[key];
+  if(typeof value!=='string'||!value.trim()||value.trim().length>160)fail('Revisá el campo '+label);
+  fields[key]=value.trim();
+ }
+ const route={...fields,mode:'FCL',equipment:'40HQ'};
+ const key=routeKey(route);
+ if(routeCatalog.routes.some(existing=>routeKey(existing)===key))throw Object.assign(new Error('Esta ruta ya figura en el catálogo.'),{status:409});
+ return {...route,id:'custom-'+createHash('sha256').update(key).digest('hex').slice(0,32),
+  sourceSheet:'Carga manual en el HUB',routeConfirmed:true,campaignPriority:false,liveRateId:null,
+  notes:'',status:'pending_tariff',version:1,lines:['Flete marítimo','Gastos locales en destino'].map(description=>
+   ({description,basis:'container',scope:'pending',unitPrice:null,vatPct:null}))};
+}
 export function validateRoutePlan(value,base){
  if(base.liveRateId)fail('Esta ruta usa una tarifa activa. Editá la tarifa operativa.');
  const lines=value.lines;
@@ -23,7 +44,7 @@ export async function seedRoutePlans({db,now=new Date()}){
  return {created,count:routeCatalog.routes.length,catalogVersion:routeCatalog.version};
 }
 export function routePlanRate(plan){
- const base=routeCatalog.routes.find(r=>r.id===plan.id);if(!base||base.liveRateId)fail('Usá la tarifa operativa de esta ruta.');
+ const base=routeCatalog.routes.find(r=>r.id===plan.id)||(/^custom-[a-f0-9]{32}$/.test(plan.id)?plan:null);if(!base||base.liveRateId)fail('Usá la tarifa operativa de esta ruta.');
  const checked=validateRoutePlan(plan,base);
  if(checked.status!=='ready_for_review')fail('Completá importe, IVA y alcance de todos los conceptos antes de generar el PDF o activar.');
  if(base.mode!=='FCL'||base.equipment!=='40HQ')fail('La activación del piloto está disponible para FCL 40HQ.');
