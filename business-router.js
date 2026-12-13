@@ -1,7 +1,7 @@
 import express from 'express';
 import crypto from 'node:crypto';
 import {ffwPdf,FFW_PDF_VERSION} from './business-ffw-pdf.js';
-import {routeCatalog,validateRoutePlan,seedRoutePlans,routePlanRate,activateRoutePlan} from './business-route-plans.js';
+import {routeCatalog,newRoutePlan,validateRoutePlan,seedRoutePlans,routePlanRate,activateRoutePlan} from './business-route-plans.js';
 import {marinePdf,MARINE_PDF_VERSION} from './business-marine-pdf.js';
 import { businessConfig } from './businesses.js';
 import { createDriveClient, userDriveConfigured, runtimeToken } from './business-drive.js';
@@ -88,9 +88,21 @@ export function createBusinessRouter({db,tenantId,secret=()=>process.env.QUOTES_
   }));
   router.get('/route-plans',writeAuth,wrap(async(req,res)=>{
     if(req.businessTenant!=='sentire-ffw')return res.status(404).json({error:'Negocio no disponible'});
-    const snap=await db.collection('tenants').doc(req.businessTenant).collection('freightRoutePlans').limit(200).get();
+    const snap=await db.collection('tenants').doc(req.businessTenant).collection('freightRoutePlans').get();
     const saved=new Map(snap.docs.map(d=>[d.id,d.data()]));
-    res.json({catalogVersion:routeCatalog.version,items:routeCatalog.routes.map(r=>saved.get(r.id)||r)});
+    res.json({catalogVersion:routeCatalog.version,items:[...routeCatalog.routes.map(r=>saved.get(r.id)||r),...snap.docs.filter(d=>/^custom-[a-f0-9]{32}$/.test(d.id)).map(d=>d.data())]});
+  }));
+  router.put('/route-plans/new',writeAuth,wrap(async(req,res)=>{
+    if(req.businessTenant!=='sentire-ffw')return res.status(404).json({error:'Negocio no disponible'});
+    const plan=newRoutePlan(req.body),now=new Date().toISOString();
+    const record={...plan,createdAt:now,updatedAt:now};
+    const ref=db.collection('tenants').doc(req.businessTenant).collection('freightRoutePlans').doc(plan.id);
+    await db.runTransaction(async tx=>{
+      if((await tx.get(ref)).exists)throw Object.assign(new Error('Esta ruta ya figura en el catálogo.'),{status:409});
+      tx.create(ref,record);
+      tx.create(ref.collection('versions').doc('1'),record);
+    });
+    res.status(201).json(record);
   }));
   router.post('/route-plans/seed',writeAuth,wrap(async(req,res)=>{
     if(req.businessTenant!=='sentire-ffw')return res.status(404).json({error:'Negocio no disponible'});
@@ -98,8 +110,9 @@ export function createBusinessRouter({db,tenantId,secret=()=>process.env.QUOTES_
   }));
   router.post('/route-plans/:id/preview.pdf',writeAuth,wrap(async(req,res)=>{
     if(req.businessTenant!=='sentire-ffw')return res.status(404).json({error:'Negocio no disponible'});
-    const base=routeCatalog.routes.find(r=>r.id===req.params.id);if(!base)return res.status(404).json({error:'Ruta no encontrada'});
-    const tenant=db.collection('tenants').doc(req.businessTenant),snap=await tenant.collection('freightRoutePlans').doc(base.id).get(),plan=snap.exists?snap.data():base;
+    const base=routeCatalog.routes.find(r=>r.id===req.params.id);if(!base&&!/^custom-[a-f0-9]{32}$/.test(req.params.id))return res.status(404).json({error:'Ruta no encontrada'});
+    const tenant=db.collection('tenants').doc(req.businessTenant),snap=await tenant.collection('freightRoutePlans').doc(req.params.id).get(),plan=snap.exists?snap.data():base;
+    if(!plan)return res.status(404).json({error:'Ruta no encontrada'});
     if(Number(req.body.version)!==plan.version)throw Object.assign(new Error('La ruta cambió. Recargá antes de generar el PDF.'),{status:409});
     let rate;if(plan.liveRateId){const active=await tenant.collection('freightRates').doc(plan.liveRateId).get();if(!active.exists)throw new PricingError('Tarifa no encontrada');rate=active.data();}else rate=routePlanRate(plan);
     const input={clientName:'Vista previa · No enviada al cliente',containers:1,currency:'USD'},calculation=calculateFreight(input,{...rate,id:plan.liveRateId||plan.id,version:rate.version||0});
@@ -108,16 +121,18 @@ export function createBusinessRouter({db,tenantId,secret=()=>process.env.QUOTES_
   }));
   router.post('/route-plans/:id/activate',writeAuth,wrap(async(req,res)=>{
     if(req.businessTenant!=='sentire-ffw')return res.status(404).json({error:'Negocio no disponible'});
-    if(!routeCatalog.routes.some(r=>r.id===req.params.id))return res.status(404).json({error:'Ruta no encontrada'});
+    if(!/^custom-[a-f0-9]{32}$/.test(req.params.id)&&!routeCatalog.routes.some(r=>r.id===req.params.id))return res.status(404).json({error:'Ruta no encontrada'});
     res.json(await activateRoutePlan({db,id:req.params.id,version:req.body.version}));
   }));
   router.put('/route-plans/:id',writeAuth,wrap(async(req,res)=>{
     if(req.businessTenant!=='sentire-ffw')return res.status(404).json({error:'Negocio no disponible'});
-    const base=routeCatalog.routes.find(r=>r.id===req.params.id);if(!base)return res.status(404).json({error:'Ruta no encontrada'});
-    const input=validateRoutePlan(req.body,base),ref=db.collection('tenants').doc(req.businessTenant).collection('freightRoutePlans').doc(base.id);
+    const base=routeCatalog.routes.find(r=>r.id===req.params.id);if(!base&&!/^custom-[a-f0-9]{32}$/.test(req.params.id))return res.status(404).json({error:'Ruta no encontrada'});
+    const ref=db.collection('tenants').doc(req.businessTenant).collection('freightRoutePlans').doc(req.params.id);
     const result=await db.runTransaction(async tx=>{const snap=await tx.get(ref),old=snap.exists?snap.data():null;
       if(old?.liveRateId)throw Object.assign(new Error('La ruta ya está activa. Recargá para editar su tarifa.'),{status:409});
       if(Number(req.body.version)!==(old?.version||0))throw Object.assign(new Error('La ruta cambió. Recargá antes de guardar.'),{status:409});
+      if(!old&&!base)throw Object.assign(new Error("Ruta no encontrada"),{status:404});
+      const input=validateRoutePlan(req.body,old||base);
       const record={...input,version:(old?.version||0)+1,createdAt:old?.createdAt||new Date().toISOString(),updatedAt:new Date().toISOString(),catalogVersion:routeCatalog.version};
       tx.set(ref,record);tx.create(ref.collection('versions').doc(String(record.version)),record);return record;
     });res.json(result);

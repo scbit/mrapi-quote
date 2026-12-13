@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {routeCatalog,validateRoutePlan,seedRoutePlans,routePlanRate,activateRoutePlan} from '../business-route-plans.js';
+import {routeCatalog,newRoutePlan,validateRoutePlan,seedRoutePlans,routePlanRate,activateRoutePlan} from '../business-route-plans.js';
 import {selectFreightRate,calculateFreight} from '../business-pricing.js';
 test('campaign routes retain distinct entry ports and never become zero-priced active rates',()=>{
  assert.equal(new Set(routeCatalog.routes.map(r=>r.id)).size,21);
@@ -30,4 +30,18 @@ test('catalog seeding preserves edited routes and never writes active freight ra
  const collection=n=>{paths.push(n);return {doc:id=>({id,collection})};};
  const db={collection,async runTransaction(fn){return fn({get:async r=>({exists:records.has(r.id)}),create:(r,data)=>records.set(r.id,data)});}};
  let r=await seedRoutePlans({db});assert.equal(r.created,21);records.get('china-san-vicente-neuquen').notes='editada';r=await seedRoutePlans({db});assert.equal(r.created,0);assert.equal(records.get('china-san-vicente-neuquen').notes,'editada');assert(!paths.includes('freightRates'));
+});
+
+test('manual routes start pending and follow the existing price review flow',()=>{
+ const input={origin:'Shanghai',entryPort:'Buenos Aires',destination:'Junín',province:'Buenos Aires'};
+ const plan=newRoutePlan(input);
+ assert.equal(plan.status,'pending_tariff');
+ assert.equal(newRoutePlan({...input,destination:' JUNIN '}).id,plan.id);
+ assert.throws(()=>newRoutePlan({...input,origin:''}));
+ assert.throws(()=>newRoutePlan(routeCatalog.routes.find(r=>r.mode==='FCL'&&r.equipment==='40HQ')),e=>e.status===409);
+ assert.throws(()=>routePlanRate(plan));
+ const lines=plan.lines.map(line=>({...line,scope:'included',vatPct:0,unitPrice:100}));
+ const ready=validateRoutePlan({lines},plan);
+ assert.equal(ready.status,'ready_for_review');
+ assert.equal(routePlanRate(ready).routePlanId,plan.id);
 });

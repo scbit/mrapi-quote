@@ -5,7 +5,7 @@ async function renderFfwRoutes(){
  $('#pageBody').innerHTML=`<style>
  .ffw-wrap{max-width:1280px;margin:auto;color:#183b38}.ffw-hero{background:#153e38;border-radius:18px;padding:27px;color:white;display:flex;justify-content:space-between;gap:20px;align-items:center}.ffw-hero h2{color:white;margin:0 0 9px}.ffw-hero p{margin:0;max-width:690px;color:#d4e4dc;line-height:1.5}.ffw-tag{background:#e9f7e3;color:#286211;border-radius:20px;padding:6px 11px;font-size:12px;white-space:nowrap}.ffw-tabs{display:flex;gap:8px;flex-wrap:wrap;margin:22px 0}.ffw-tabs button,.ffw-card button{cursor:pointer;border:1px solid #d5e0db;background:white;color:#24453f;border-radius:10px;padding:10px 15px}.ffw-tabs button.on{background:#36a511;color:white;border-color:#36a511}.ffw-layout{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(340px,1fr);gap:22px;align-items:start}.ffw-cards{display:grid;gap:12px}.ffw-card,.ffw-editor{border:1px solid #dce6df;border-radius:14px;background:white;padding:20px}.ffw-card.selected{border:2px solid #36a511;padding:19px}.ffw-card h3{margin:8px 0;font-size:18px}.ffw-small{font-size:12px;color:#647971;line-height:1.5}.ffw-card-bottom{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:15px}.ffw-status{font-size:12px;background:#f3f1e8;padding:5px 9px;border-radius:7px;color:#7a641d}.ffw-status.live{background:#e8f4e4;color:#347022}.ffw-editor{position:sticky;top:15px}.ffw-editor h2{margin:4px 0 9px}.ffw-line{border-top:1px solid #e5ece8;padding:15px 0}.ffw-line input,.ffw-line select,.ffw-editor textarea{width:100%;box-sizing:border-box;padding:9px;border:1px solid #ccd9d2;border-radius:7px;background:white;color:#183b38}.ffw-fields{display:grid;grid-template-columns:1.4fr 1fr 1fr;gap:9px;margin-top:10px}.ffw-line label,.ffw-editor>label{font-size:12px;color:#647971}.ffw-save{background:#36a511;color:white;border:0;border-radius:9px;padding:12px 20px;cursor:pointer;font-weight:600}.ffw-muted-btn{background:white;border:1px solid #ccd9d2;border-radius:8px;padding:9px 13px;cursor:pointer}.ffw-editor details{margin-top:15px}.ffw-empty{padding:35px;color:#647971}.ffw-search{width:100%;box-sizing:border-box;padding:12px;border:1px solid #ccd9d2;border-radius:10px;margin-bottom:14px}.ffw-calc{background:#eff6f0;border-radius:10px;padding:14px;margin-bottom:14px}.ffw-error{color:#a33124;margin-top:12px}
  @media(max-width:850px){.ffw-layout{grid-template-columns:1fr}.ffw-editor{position:static}.ffw-hero{align-items:flex-start;flex-direction:column}.ffw-fields{grid-template-columns:1fr 1fr}.ffw-fields label:first-child{grid-column:1/-1}.ffw-card-bottom{flex-wrap:wrap}}
- </style><div class="ffw-wrap"><div class="ffw-hero"><div><h2>Una ruta para cada campaña</h2><p>Elegí el destino, revisá la entrada y cargá los gastos de cada tramo. Las rutas sin tarifa confirmada quedan pendientes de cotización.</p></div><div><span class="ffw-tag">Tarifas en USD · Sin vencimiento obligatorio</span><p style="margin-top:15px"><button class="ffw-muted-btn" onclick="renderBusiness(true)">Cotizar manualmente / ver PDF</button></p></div></div><div class="ffw-tabs" id="ffwTabs"></div><div class="ffw-layout"><section><input class="ffw-search" id="ffwSearch" placeholder="Buscar ciudad, puerto o modalidad" oninput="ffwDrawCards()"><div class="ffw-small" id="ffwCount"></div><div class="ffw-cards" id="ffwCards">Cargando rutas…</div></section><section class="ffw-editor" id="ffwEditor"><h2>Elegí una ruta</h2><p class="ffw-small">El detalle y los conceptos aparecerán acá. Las tres tarifas ya confirmadas se mantienen separadas de las rutas pendientes.</p></section></div></div>`;
+ </style><div class="ffw-wrap"><div class="ffw-hero"><div><h2>Una ruta para cada campaña</h2><p>Elegí el destino, revisá la entrada y cargá los gastos de cada tramo. Las rutas sin tarifa confirmada quedan pendientes de cotización.</p></div><div><span class="ffw-tag">Tarifas en USD · Sin vencimiento obligatorio</span><p style="margin-top:15px"><button class="ffw-muted-btn" onclick="renderBusiness(true)">Cotizar manualmente / ver PDF</button></p></div></div>${state.hubAuthenticated?'<p><button class="ffw-save" onclick="ffwNewRoute()">+ Nueva ruta</button></p>':''}<div class="ffw-tabs" id="ffwTabs"></div><div class="ffw-layout"><section><input class="ffw-search" id="ffwSearch" placeholder="Buscar ciudad, puerto o modalidad" oninput="ffwDrawCards()"><div class="ffw-small" id="ffwCount"></div><div class="ffw-cards" id="ffwCards">Cargando rutas…</div></section><section class="ffw-editor" id="ffwEditor"><h2>Elegí una ruta</h2><p class="ffw-small">El detalle y los conceptos aparecerán acá. Las tres tarifas ya confirmadas se mantienen separadas de las rutas pendientes.</p></section></div></div>`;
  try{const [p,r]=await Promise.all([api('/api/business/route-plans'),api('/api/business/rates')]);ffwPlans=p.items;ffwRates=r.items;ffwDrawTabs();ffwDrawCards();}catch(e){$('#ffwCards').textContent=e.message;}
 }
 function ffwDrawTabs(){const tabs=[['prioridad','Publicidad'],['Córdoba','Córdoba'],['Santa Fe','Santa Fe / Rafaela / Rosario'],['Neuquén','Neuquén'],['todas','Todas las rutas']];$('#ffwTabs').innerHTML=tabs.map(([v,t])=>`<button class="${ffwFilter===v?'on':''}" onclick="ffwSetFilter('${v}')">${t}</button>`).join('');}
@@ -29,4 +29,36 @@ async function ffwPreviewRoute(){
 async function ffwActivateRoute(){
  if(!await ffwSaveRoute())return;const route=ffwPlans.find(x=>x.id===ffwSelected),result=$('#ffwSaveResult');
  try{const saved=await api('/api/business/route-plans/'+encodeURIComponent(route.id)+'/activate',{method:'POST',body:{version:route.version}});ffwPlans=ffwPlans.map(x=>x.id===saved.route.id?saved.route:x);ffwRates=[...ffwRates.filter(x=>x.id!==saved.rate.id),saved.rate];ffwOpenRoute(route.id);$('#ffwSaveResult').textContent='Tarifa activada para el bot dentro del piloto actual.';}catch(e){result.className='ffw-error';result.textContent=e.message;}
+}
+
+function ffwNewRoute(){
+ const editor=$('#ffwEditor');
+ editor.innerHTML=`<h2>Nueva ruta</h2><p>Marítimo · FCL · 40HQ</p>
+  <form class="ffw-line">
+   <label>Origen<input name="origin" maxlength="160" required></label>
+   <label>Puerto de entrada<input name="entryPort" maxlength="160" required></label>
+   <label>Destino final<input name="destination" maxlength="160" required></label>
+   <label>Provincia del destino<input name="province" maxlength="160" required></label>
+   <button class="ffw-save" type="submit">Crear ruta</button>
+   <button class="ffw-muted-btn" type="button" onclick="renderFfwRoutes()">Cancelar</button>
+   <p role="status"></p>
+  </form>`;
+ const form=editor.querySelector('form');
+ form.elements.origin.focus();
+ form.onsubmit=async event=>{
+  event.preventDefault();
+  const submit=form.querySelector('[type=submit]');
+  submit.disabled=true;
+  try{
+   const route=await api('/api/business/route-plans/new',{method:'PUT',body:Object.fromEntries(new FormData(form))});
+   ffwPlans.push(route);
+   $('#ffwSearch').value='';
+   ffwSetFilter('todas');
+   ffwOpenRoute(route.id);
+   $('#ffwSaveResult').textContent='Ruta creada. Ahora podés cargar los precios.';
+  }catch(error){
+   form.querySelector('[role=status]').textContent=error.message;
+   submit.disabled=false;
+  }
+ };
 }
